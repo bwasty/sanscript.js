@@ -543,6 +543,37 @@ QUnit.test("Skipping SGML", function () {
 });
 
 
+QUnit.test("Strict nasalization", function () {
+    // Issue #44: ISO 15919 writes an anusvara before a class consonant as
+    // that class's nasal.
+    const strict = {strict_nasalization : true};
+    const iso = transHelper("devanagari", "iso", strict);
+    iso("संकल्प", "saṅkalpa");
+    iso("गंगा", "gaṅgā");
+    iso("चंचल", "cañcala");
+    iso("अंत", "anta");
+    iso("कंप", "kampa");
+    iso("दंड कंठ", "daṇḍa kaṇṭha", "retroflex");
+    iso("संज्ञा आकांक्षा", "sañjñā ākāṅkṣā", "conjuncts jñ and kṣ");
+    iso("संस्कृत", "saṁskr̥ta", "before s: stays");
+    iso("संयोग", "saṁyōga", "before y: stays");
+    iso("सिंह संरक्षण संवाद संलग्न", "siṁha saṁrakṣaṇa saṁvāda saṁlagna", "before h r v l: stays");
+    iso("अहं", "ahaṁ", "word-final: stays");
+    iso("अहं करोमि", "ahaṁ karōmi", "no change across a space");
+    iso("संख़", "saṁk͟ha", "a nukta letter is not a class consonant");
+    const iast = transHelper("devanagari", "iast", strict);
+    iast("संकल्प गंगा चंचल अंत कंप", "saṅkalpa gaṅgā cañcala anta kampa");
+    iast("संस्कृत संयोग अहं", "saṃskṛta saṃyoga ahaṃ");
+    transHelper("devanagari", "hk", strict)("संकल्प चंचल दंड", "saGkalpa caJcala daNDa");
+    transHelper("iast", "iso", strict)("saṃkalpa saṃskṛta", "saṅkalpa saṁskr̥ta", "roman source");
+    // Default off; Brahmic targets are unchanged.
+    transHelper("devanagari", "iso")("संकल्प", "saṁkalpa");
+    transHelper("devanagari", "telugu", strict)("संकल्प", "సంకల్ప");
+    Sanscript.defaults.strict_nasalization = true;
+    transHelper("devanagari", "iso")("संकल्प", "saṅkalpa", "via Sanscript.defaults");
+    Sanscript.defaults.strict_nasalization = false;
+});
+
 QUnit.test("Preferred alternates", function () {
     const preferredAlternates = { itrans : { "A" : "aa", "I" : "ii", "U" : "uu", "j~n" : "GY" } };
 
@@ -688,9 +719,25 @@ QUnit.test("Non-Sanskrit letters", function () {
     const dev_kan = transHelper("devanagari", "kannada");
     dev_kan("ऱ ऴ", "ಱ ೞ");
 
-    // The below fails.
-    // const dev_iso = transHelper("devanagari", "iso");
-    // dev_iso("फ़ोन सड़क ज़्यादा", "fōna saṛaka zyaada");
+    // Issues #43 and #34 (nukta letters), fixed by the 2.0 Rust core.
+    const dev_iso = transHelper("devanagari", "iso");
+    dev_iso("फ़ोन सड़क ज़्यादा लकड़ा", "fōna saṛaka zyādā lakaṛā");
+    // (An earlier test leaves Sanscript.defaults.preferred_alternates set for itrans.)
+    const dev_itrans = transHelper("devanagari", "itrans", {preferred_alternates : {}});
+    dev_itrans("सड़क ज़्यादा लकड़ा", "sa.Daka zyAdA laka.DA");
+});
+
+QUnit.test("IAST candra vowels", function () {
+    // Issue #43: IAST has no standard letter for ॅ ॉ ऍ ऑ; Sanscript uses
+    // ê ô like ISO 15919 instead of passing the Devanagari sign through.
+    const f = transHelper("devanagari", "iast");
+    f("कॅ कॉ ऍ ऑ", "kê kô ê ô");
+    f("बॅट कॉफ़ी", "bêṭa kôfī");
+    f("केको", "keko", "plain e and o are unchanged");
+    const g = transHelper("iast", "devanagari");
+    g("kê kô ê ô", "कॅ कॉ ऍ ऑ");
+    QUnit.assert.equal(Sanscript.t("बॅट", "devanagari", "iast", {syncope : true}), "bêṭ");
+    QUnit.assert.equal(Sanscript.t("कॅ", "devanagari", "iso"), "kê", "ISO, for comparison");
 });
 
 QUnit.test("Brahmic letters longer than one code unit", function () {

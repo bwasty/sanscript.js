@@ -6,6 +6,12 @@ export type Options = {
     skip_sgml?: boolean;
     syncope?: boolean;
     preferred_alternates?: PreferredAlternates;
+    /**
+     * Roman targets only: write an anusvara before a class consonant as that
+     * class's nasal (ISO 15919 strict), e.g. saṁkalpa → saṅkalpa, aṁta → anta.
+     * Defaults to false.
+     */
+    strict_nasalization?: boolean;
 }
 
 
