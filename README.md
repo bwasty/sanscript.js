@@ -76,6 +76,10 @@ You can tweak the transliteration function by passing an `options` object:
 ```js
 { itrans : { "A" : "aa", "I" : "ii", "U" : "uu", "j~n" : "GY" } }
 ```
+* `strict_nasalization` - If true, a roman target writes an anusvara before a class (varga) consonant as that class's nasal, as ISO 15919 strict transliteration does: ṅ before k kh g gh ṅ, ñ before c ch j jh ñ, ṇ before ṭ ṭh ḍ ḍh ṇ, n before t th d dh n, m before p ph b bh m (`संकल्प` → `saṅkalpa`, `अंत` → `anta`, `कंप` → `kampa`). Before other letters, at the end of a word and across a space the anusvara stays (`संस्कृत` → `saṁskr̥ta`, `अहं` → `ahaṁ`). Works for every roman scheme with the five class nasals (iso, iast, hk, itrans, slp1, ...); Brahmic targets are unchanged. Unlike `fix_lazy_anusvaara` in indic_transliteration_py, it does not cross spaces and leaves y/l/v alone. Defaults to `false`.
+
+### IAST candra vowels
+IAST has no standard letter for the Devanagari candra vowels ॅ ॉ (ऍ ऑ). Sanscript writes them as `ê` `ô`, the ISO 15919 letters (IAST already uses `è` `ò` for short e/o): `कॅ` → `kê`, `कॉफ़ी` → `kôfī`, and reads `ê` `ô` back the same way.
 ## Benchmarks
 
 Measured on Linux x86_64 (~1.5 s timed loops, warm caches, `nice -n 19`; Python 3.12 / Node v20.16.0):

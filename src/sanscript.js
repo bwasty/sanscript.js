@@ -105,6 +105,52 @@ function exportSanscriptSingleton (global, wasmBase64) {
         return new Proxy(wrapped, handler);
     };
 
+    // JS-side additions to the built-in scheme data, for letters the Rust
+    // data lacks. IAST has no standard for the Devanagari candra vowels
+    // (ॅ ॉ, ऍ ऑ); this uses ê/ô like ISO 15919 (IAST spends è/ò on short e/o).
+    // A text that needs an addition is transliterated through the custom
+    // scheme path, which sends the scheme data to Rust; all other texts keep
+    // the built-in path.
+    const SCHEME_ADDITIONS = {
+        iast : {
+            vowels      : { "ऍ" : "ê", "ऑ" : "ô" },
+            vowel_marks : { "ॅ" : "ê", "ॉ" : "ô" },
+        },
+    };
+    for (const [name, groups] of Object.entries(SCHEME_ADDITIONS)) {
+        const obj = initData.schemes[name];
+        if (obj) {
+            for (const [group, pairs] of Object.entries(groups)) {
+                obj[group] = Object.assign(obj[group] || {}, pairs);
+            }
+        }
+    }
+
+    // Does transliterating `data` between `from` and `to` touch a letter from
+    // SCHEME_ADDITIONS?
+    const needsAdditions = function (data, from, to) {
+        const triggers = [];
+        const add = SCHEME_ADDITIONS[from];
+        if (add) {
+            for (const pairs of Object.values(add)) {
+                triggers.push(...Object.values(pairs));
+            }
+        }
+        const addTo = SCHEME_ADDITIONS[to];
+        const fromScheme = Sanscript.schemes[from];
+        if (addTo && fromScheme) {
+            for (const [group, pairs] of Object.entries(addTo)) {
+                for (const key of Object.keys(pairs)) {
+                    const v = fromScheme[group] && fromScheme[group][key];
+                    if (v) {
+                        triggers.push(v);
+                    }
+                }
+            }
+        }
+        return triggers.some((s) => data.includes(s));
+    };
+
     const schemes = {};
     for (const [name, obj] of Object.entries(initData.schemes)) {
         schemes[name] = wrapScheme(name, obj);
@@ -115,8 +161,68 @@ function exportSanscriptSingleton (global, wasmBase64) {
         "skip_sgml"            : false,
         "syncope"              : false,
         "preferred_alternates" : {},
+        "strict_nasalization"  : false,
     };
     Sanscript.schemes = schemes;
+
+    // ISO 15919 strict nasalization: in a roman target, an anusvara before a
+    // class (varga) consonant becomes that class's nasal (saṁkalpa → saṅkalpa,
+    // aṁta → anta, kaṁpa → kampa). Before any other letter, at the end of a
+    // word or before a space it stays an anusvara (saṁskr̥ta, saṁyōga, ahaṁ).
+    // A consonant followed by a combining mark (a nukta letter such as k͟h) is
+    // not a class consonant here.
+    const VARGAS = [
+        ["ङ", ["क", "ख", "ग", "घ", "ङ"]],
+        ["ञ", ["च", "छ", "ज", "झ", "ञ"]],
+        ["ण", ["ट", "ठ", "ड", "ढ", "ण"]],
+        ["न", ["त", "थ", "द", "ध", "न"]],
+        ["म", ["प", "फ", "ब", "भ", "म"]],
+    ];
+    const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const nasalRuleCache = new Map();
+
+    const nasalRuleFor = function (name) {
+        if (!customSchemes.has(name) && nasalRuleCache.has(name)) {
+            return nasalRuleCache.get(name);
+        }
+        let rule = null;
+        const sc = Sanscript.schemes[name];
+        const anusvara = sc && sc.isRomanScheme && sc.yogavaahas && sc.yogavaahas["ं"];
+        if (anusvara && sc.consonants) {
+            const nasalOf = new Map();
+            let complete = true;
+            for (const [nasalKey, members] of VARGAS) {
+                const nasal = sc.consonants[nasalKey];
+                complete = complete && Boolean(nasal);
+                for (const key of members) {
+                    const c = sc.consonants[key];
+                    complete = complete && Boolean(c);
+                    if (c) {
+                        nasalOf.set(c, nasal);
+                    }
+                }
+            }
+            if (complete) {
+                const alts = Array.from(nasalOf.keys()).sort((a, b) => b.length - a.length).map(escapeRegExp);
+                rule = {
+                    re      : new RegExp(escapeRegExp(anusvara) + "(?=(" + alts.join("|") + ")(?!\\p{M}))", "gu"),
+                    nasalOf : nasalOf,
+                };
+            }
+        }
+        if (!customSchemes.has(name)) {
+            nasalRuleCache.set(name, rule);
+        }
+        return rule;
+    };
+
+    const strictNasalize = function (text, to) {
+        const rule = nasalRuleFor(to);
+        if (!rule) {
+            return text;
+        }
+        return text.replace(rule.re, (m, consonant) => rule.nasalOf.get(consonant));
+    };
 
     Sanscript.detect = function (text) {
         const tb = enc.encode(text);
@@ -210,6 +316,7 @@ function exportSanscriptSingleton (global, wasmBase64) {
         const optSyncope = "syncope" in opts ? opts.syncope : defaults.syncope;
         const optSkipSGML = "skip_sgml" in opts ? opts.skip_sgml : defaults.skip_sgml;
         const optPreferred = "preferred_alternates" in opts ? opts.preferred_alternates : defaults.preferred_alternates;
+        const optStrictNasal = "strict_nasalization" in opts ? opts.strict_nasalization : defaults.strict_nasalization;
         const flags = (optSyncope ? 1 : 0) | (optSkipSGML ? 2 : 0);
 
         const tb = enc.encode(data);
@@ -217,7 +324,8 @@ function exportSanscriptSingleton (global, wasmBase64) {
         new Uint8Array(mem.buffer).set(tb, tp);
 
         let result;
-        const isBuiltin = builtinNames.has(from) && builtinNames.has(to) && !customSchemes.has(from) && !customSchemes.has(to);
+        const isBuiltin = builtinNames.has(from) && builtinNames.has(to) && !customSchemes.has(from) && !customSchemes.has(to) &&
+            !needsAdditions(data, from, to);
         if (isBuiltin) {
             const fp = namePtr(from);
             const top = namePtr(to);
@@ -230,6 +338,10 @@ function exportSanscriptSingleton (global, wasmBase64) {
             const rp = ex.sanscript_transliterate_custom(tp, tb.length, bp, blob.length, flags, outLenPtr);
             ex.sanscript_dealloc(bp);
             result = readOut(rp);
+        }
+
+        if (optStrictNasal) {
+            result = strictNasalize(result, to);
         }
 
         if (optPreferred && typeof optPreferred[to] === "object") {
